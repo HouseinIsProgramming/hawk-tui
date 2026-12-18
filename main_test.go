@@ -108,6 +108,53 @@ func TestCmdStart_Idempotent(t *testing.T) {
 	stop.Run()
 }
 
+func TestBuildCommand(t *testing.T) {
+	t.Setenv("HAWK_TEST_SECRET", "do-not-print")
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"keeps a quoted script in one piece", []string{"bash", "-c", "set -e; echo ok"}, "ok\n"},
+		{"keeps spaces and quotes in arguments", []string{"printf", "[%s]", "a b", `it's "c"`}, `[a b][it's "c"]`},
+		{"does not expand shell syntax in arguments", []string{"echo", "$HAWK_TEST_SECRET", "*"}, "$HAWK_TEST_SECRET *\n"},
+		{"applies leading environment assignments", []string{"HAWK_A=1 2", "HAWK_B=3", "sh", "-c", `echo "$HAWK_A,$HAWK_B"`}, "1 2,3\n"},
+		{"runs a single argument in a shell", []string{"cd / && echo $PWD"}, "/\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := buildCommand(tt.args).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != tt.want {
+				t.Errorf("got %q, want %q", out, tt.want)
+			}
+		})
+	}
+}
+
+func TestNeedsShell(t *testing.T) {
+	tests := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"cd app && npm test"}, false},
+		{[]string{"npm", "test"}, false},
+		{[]string{"bash", "-c", "a && b"}, false},
+		{[]string{"find", ".", "-exec", "echo", "{}", ";"}, false},
+		{[]string{"npm", "run", "build", "&&", "npm", "test"}, true},
+		{[]string{"npm", "test", "|", "tee", "out"}, true},
+		{[]string{"cd", "app"}, true},
+	}
+	for _, tt := range tests {
+		if got := needsShell(tt.args); got != tt.want {
+			t.Errorf("needsShell(%q) = %v, want %v", tt.args, got, tt.want)
+		}
+	}
+}
+
 func TestFindPidFile(t *testing.T) {
 	dir := logDir()
 	os.MkdirAll(dir, 0755)

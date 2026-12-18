@@ -40,6 +40,7 @@ cp skill/SKILL.md ~/.claude/skills/hawk/SKILL.md
 ```bash
 hawk start <name> -- <cmd>     # start command with logging (idempotent)
 hawk start -b <name> -- <cmd>  # start command in background
+hawk start <name> -- "a && b"  # quote the whole command to run it in a shell
 hawk list                      # list logs for current project
 hawk output <name> [lines]     # view output (less -R or last N lines)
 hawk tail <name>               # follow log in real time

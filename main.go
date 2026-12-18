@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -9,6 +10,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -114,6 +117,11 @@ func cmdStart(args []string) {
 		os.Exit(1)
 	}
 
+	if needsShell(rest) {
+		fmt.Fprintln(os.Stderr, "hawk: this command needs a shell. "+quoteHint)
+		os.Exit(1)
+	}
+
 	// check if a task with this name is already running
 	if pid, ok := isRunning(name); ok {
 		fmt.Fprintf(os.Stderr, "hawk: %q is already running (PID %d)\n", name, pid)
@@ -138,8 +146,7 @@ func cmdStart(args []string) {
 		os.Exit(1)
 	}
 
-	command := strings.Join(rest, " ")
-	cmd := exec.Command("sh", "-c", command)
+	cmd := buildCommand(rest)
 
 	if bg {
 		// background: output goes to log file only, detach process
@@ -149,7 +156,7 @@ func cmdStart(args []string) {
 
 		if err := cmd.Start(); err != nil {
 			f.Close()
-			fmt.Fprintf(os.Stderr, "hawk: failed to start: %v\n", err)
+			printStartError(err)
 			os.Exit(1)
 		}
 
@@ -170,7 +177,7 @@ func cmdStart(args []string) {
 
 	if err := cmd.Start(); err != nil {
 		f.Close()
-		fmt.Fprintf(os.Stderr, "hawk: failed to start: %v\n", err)
+		printStartError(err)
 		os.Exit(1)
 	}
 
@@ -203,6 +210,49 @@ func cmdStart(args []string) {
 	}
 
 	fmt.Fprintf(os.Stderr, "hawk: %q finished successfully\n", name)
+}
+
+var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// buildCommand turns the arguments after `--` into a command. A single argument is a command line
+// and runs in a shell. Several arguments run as given: joining them for a shell would split quoted
+// arguments again, so `bash -c 'set -e; x'` would run `bash -c set` and print the environment.
+func buildCommand(args []string) *exec.Cmd {
+	if len(args) == 1 {
+		return exec.Command("sh", "-c", args[0])
+	}
+
+	var env []string
+	for len(args) > 1 && envAssignment.MatchString(args[0]) {
+		env = append(env, args[0])
+		args = args[1:]
+	}
+
+	cmd := exec.Command(args[0], args[1:]...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	return cmd
+}
+
+const quoteHint = `Quote all of it: hawk start <name> -- "cd app && npm test"`
+
+// needsShell reports separate arguments that only work in a shell. macOS has a /usr/bin/cd that
+// ignores what follows, so `cd app && npm test` would report success without running the tests.
+func needsShell(args []string) bool {
+	if len(args) == 1 {
+		return false
+	}
+	return args[0] == "cd" || slices.ContainsFunc(args, func(a string) bool {
+		return a == "&&" || a == "||" || a == "|"
+	})
+}
+
+func printStartError(err error) {
+	fmt.Fprintf(os.Stderr, "hawk: failed to start: %v\n", err)
+	if errors.Is(err, exec.ErrNotFound) {
+		fmt.Fprintln(os.Stderr, "hawk: if it is shell syntax: "+quoteHint)
+	}
 }
 
 func cmdList() {
@@ -682,6 +732,7 @@ Usage:
   hawk -k                        Interactive task killer (fzf)
   hawk start <name> -- <cmd>     Start command with logging
   hawk start -b <name> -- <cmd>  Start command in background
+  hawk start <name> -- "a && b"  Quote the whole command to run it in a shell
   hawk list                      List logs for current project
   hawk output <name> [lines]     Show last N lines (default 100)
   hawk tail <name>               Follow log in real time
