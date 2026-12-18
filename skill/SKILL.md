@@ -32,6 +32,12 @@ hawk start build-myapp -- pnpm nx build myapp
 hawk start lint -- pnpm lint-all
 ```
 
+Arguments run as given, without a shell. For `&&`, pipes or variables, quote the whole command:
+
+```bash
+hawk start check -- "cd apps/web && pnpm test"
+```
+
 The `<name>` should be short and descriptive. Claude gets auto-notified when the task finishes.
 
 Always tell the user the log path so they can watch with `hawk tail <name>` from their terminal.
